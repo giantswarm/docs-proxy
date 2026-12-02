@@ -23,6 +23,8 @@ spec:
       name: proxy
       labels:
         app: {{ .Values.name }}
+        app.kubernetes.io/name: {{ include "name" . | quote }}
+        observability.giantswarm.io/tenant: giantswarm
     spec:
       securityContext:
         runAsUser: 1000

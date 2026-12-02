@@ -1,0 +1,21 @@
+suite: pod labels
+templates:
+  - deployment.yaml
+tests:
+  - it: labels pods for log collection and with the standard name
+    # The log agent drops logs from pods without the tenant label.
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["observability.giantswarm.io/tenant"]
+          value: giantswarm
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: docs-proxy-app
+
+  - it: keeps the selector on the app label only
+    # The Deployment selector is immutable, so a new label must not reach it.
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app: docs-proxy-app
