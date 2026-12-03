@@ -33,6 +33,12 @@ def client_address():
     return f"198.51.{n // 250}.{n % 250 + 1}"
 SECRET = "zebracorn"
 
+# run.sh greps the proxy's log for these two. The search canary must not
+# appear, because the access log drops the /searchapi query string. The other
+# canary must, because every other path still logs its query.
+SEARCH_QUERY_CANARY = "searchquerycanary"
+OTHER_QUERY_CANARY = "otherquerycanary"
+
 # The gateway wraps highlighted matches in these private-use characters.
 HIGHLIGHT_PRE = chr(0xE000)
 HIGHLIGHT_POST = chr(0xE001)
@@ -302,6 +308,13 @@ class Gateway(unittest.TestCase):
                 self.assertTrue(status != 200 or text.strip() == "docs-app", f"{status} {text}")
                 self.assertNotIn(SECRET, text)
                 self.assertNotIn("cluster_name", text)
+
+    def test_the_search_query_leaves_the_access_log_alone(self):
+        # Only the requests. run.sh reads the log lines they leave behind,
+        # because the test container cannot see the proxy's stdout.
+        ok("q=" + SEARCH_QUERY_CANARY)
+        status, text = request("GET", PROXY + "/?q=" + OTHER_QUERY_CANARY)
+        self.assertEqual(text.strip(), "docs-app", f"{status} {text}")
 
 
 if __name__ == "__main__":
