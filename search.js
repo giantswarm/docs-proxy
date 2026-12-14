@@ -190,7 +190,6 @@ function buildQuery(p) {
             functions: [
                 { filter: { term: { type: 'Blog' } }, weight: 0.01 },
                 { filter: { term: { breadcrumb: 'changes' } }, weight: 0.0001 },
-                { filter: { term: { breadcrumb: 'api' } }, weight: 0.0001 },
             ],
         },
     };
