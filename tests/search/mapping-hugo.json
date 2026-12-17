@@ -70,6 +70,10 @@
       "type": "text",
       "analyzer": "english"
     },
+    "headings": {
+      "type": "text",
+      "analyzer": "english"
+    },
     "date": {
       "type": "date"
     },
