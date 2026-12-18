@@ -8,6 +8,10 @@
 //
 // GET /searchapi/?q=<text>[&type=<type>][&breadcrumb=<segment>...]
 //                [&from=<n>][&size=<n>][&match=any|all]
+//
+// The answer carries the hits, and a "suggestion" string when the reader
+// looks to have misspelled something. See correction() for what it is and
+// what it deliberately is not.
 
 const MAX_QUERY_LENGTH = 200;
 const MAX_BREADCRUMBS = 5;
@@ -221,6 +225,41 @@ function buildQuery(p) {
                 title: { type: 'unified', number_of_fragments: 1 },
             },
         },
+        // What to offer a reader who misspelled a word. Matching alone
+        // cannot help them: a misspelled term matches nothing, and
+        // minimum_should_match only rescues a query that still has a
+        // correctly spelled term left to carry it. "app migratoin" has
+        // none, so it finds the 891 pages that mention "app" and not the
+        // one it was after.
+        //
+        // text.trigram and text.reverse are shingle subfields the indexer
+        // has always configured for exactly this and nothing ever queried.
+        // The reverse generator is what catches an error in the first few
+        // letters of a word, which the forward one cannot.
+        //
+        // This rides on the search request rather than taking one of its
+        // own, so a misspelling costs no extra round trip. The price is
+        // that a suggester which errors takes the search down with it, so
+        // every index this route targets has to carry both subfields.
+        suggest: {
+            text: p.text,
+            correction: {
+                phrase: {
+                    field: 'text.trigram',
+                    size: 1,
+                    gram_size: 3,
+                    direct_generator: [
+                        { field: 'text.trigram', suggest_mode: 'always' },
+                        {
+                            field: 'text.reverse',
+                            suggest_mode: 'always',
+                            pre_filter: 'reverse',
+                            post_filter: 'reverse',
+                        },
+                    ],
+                },
+            },
+        },
     };
 }
 
@@ -228,8 +267,38 @@ function stringOrEmpty(v) {
     return typeof v === 'string' ? v : '';
 }
 
+// The corrected query to offer the reader, or '' when the suggester has
+// nothing better than what they typed. Returned for the widget to show, not
+// applied: a wrong correction then costs a reader nothing, and the ranking
+// of a correctly spelled query is left alone.
+//
+// The suggester draws its vocabulary from every index this route targets,
+// because a suggester is not narrowed by the query's filters the way the
+// search is. So a reader filtering to Documentation can be offered a word
+// that only occurs in a handbook or blog page. All three are public, and a
+// suggestion the reader has to accept is not a disclosure, so this is
+// accepted rather than filtered.
+function correction(raw, queryText) {
+    const entries = raw && raw.suggest && raw.suggest.correction;
+    if (!Array.isArray(entries)) {
+        return '';
+    }
+    const typed = String(queryText || '').toLowerCase();
+    for (let i = 0; i < entries.length; i++) {
+        const options = entries[i] && entries[i].options;
+        if (!Array.isArray(options) || options.length === 0) {
+            continue;
+        }
+        const text = options[0] && options[0].text;
+        if (typeof text === 'string' && text !== '' && text.toLowerCase() !== typed) {
+            return text;
+        }
+    }
+    return '';
+}
+
 // Copies only the fields search results need out of the OpenSearch response.
-function shape(raw) {
+function shape(raw, queryText) {
     const hits = (raw && raw.hits) || {};
     const total = hits.total && typeof hits.total === 'object' ? hits.total.value : hits.total;
     const out = [];
@@ -254,7 +323,14 @@ function shape(raw) {
         });
         out.push(hit);
     }
-    return { hits: { total: { value: typeof total === 'number' ? total : 0 }, hits: out } };
+    const result = { hits: { total: { value: typeof total === 'number' ? total : 0 }, hits: out } };
+    // Copied out explicitly as a string, the same way the result fields are.
+    // Nothing from the raw response reaches the client unfiltered.
+    const suggestion = correction(raw, queryText);
+    if (suggestion) {
+        result.suggestion = suggestion;
+    }
+    return result;
 }
 
 async function handle(r) {
@@ -288,7 +364,7 @@ async function handle(r) {
 
     let body;
     try {
-        body = JSON.stringify(shape(raw));
+        body = JSON.stringify(shape(raw, parsed.params.text));
     } catch (e) {
         r.warn('unexpected search upstream response: ' + e);
         return fail(r, 502, 'search is unavailable');
