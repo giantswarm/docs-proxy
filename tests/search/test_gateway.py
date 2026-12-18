@@ -215,16 +215,12 @@ class Gateway(unittest.TestCase):
         self.assertEqual(ok("q=au")["hits"]["total"]["value"], 0)
 
     def test_a_misspelled_query_is_answered_with_a_suggestion(self):
-        # Matching cannot recover from a typo. "poolz" is not a term in the
-        # index, and the 'prefix' subfields hold the edge n-grams of "pools",
-        # which are "poo", "pool" and "pools", so none of them match it
-        # either. The phrase suggester over text.trigram is the only thing
-        # that can reach the page.
-        #
-        # The correction has to be a word the corpus repeats, because a
-        # suggestion is only returned when it outscores what the reader typed.
-        # "pools" is in four of the six documents on the route. A term in one
-        # of them, like "autoscaler", does not clear that threshold here.
+        # "poolz" matches nothing: not a term, and not one of the edge n-grams
+        # of "pools" the 'prefix' subfields hold. Only the suggester can reach
+        # the page. Its correction has to be a word the corpus repeats, since
+        # a suggestion is returned only when it outscores what was typed:
+        # "pools" is in four of the six documents on the route, "autoscaler"
+        # in one.
         result = ok("q=poolz")
         self.assertEqual(result["hits"]["total"]["value"], 0)
         suggestion = result.get("suggestion")
@@ -239,10 +235,9 @@ class Gateway(unittest.TestCase):
         self.assertNotIn("suggestion", result)
 
     def test_a_suggestion_never_carries_the_confidential_index(self):
-        # A suggester is not narrowed by the query's filters, so its
-        # vocabulary is whatever the route targets. That route must never
-        # include intranet, so a near miss of the canary cannot come back as
-        # a correction.
+        # The suggester draws vocabulary from the whole route, which is why
+        # the route must not include intranet. A term only that index holds
+        # must not come back as a correction.
         result = ok("q=" + SECRET[:-1] + "x")
         self.assertNotIn(SECRET, json.dumps(result))
 
