@@ -240,11 +240,29 @@ function buildQuery(p) {
                     field: 'text.trigram',
                     size: 1,
                     gram_size: 3,
+                    // A correction has to beat what the reader typed by
+                    // this much. The default of 1.0 returns anything that
+                    // scores even slightly better.
+                    confidence: 2.0,
                     direct_generator: [
-                        { field: 'text.trigram', suggest_mode: 'always' },
+                        {
+                            field: 'text.trigram',
+                            suggest_mode: 'always',
+                            // Only a word this rare is treated as a typo. The
+                            // default of 0.01 means any term on under 1% of
+                            // pages, which is most real vocabulary: it is why
+                            // "egress" was offered "ingress". A word shorter than
+                            // min_word_length is left alone: the prefix subfields
+                            // already serve a fragment, so a short input is more
+                            // likely an abbreviation than a typo ("karp").
+                            max_term_freq: 2,
+                            min_word_length: 5,
+                        },
                         {
                             field: 'text.reverse',
                             suggest_mode: 'always',
+                            max_term_freq: 2,
+                            min_word_length: 5,
                             pre_filter: 'reverse',
                             post_filter: 'reverse',
                         },
@@ -259,28 +277,62 @@ function stringOrEmpty(v) {
     return typeof v === 'string' ? v : '';
 }
 
+// A reader who types more words than this is describing what they want, not
+// naming it, and the suggester is not safe on that. Measured over the 124
+// queries in the three sets: it offered "pull password from value into my
+// pods" for "pull passwords from Vault into my pods", and "view crds" for
+// "video cards". Every such mangling was a long query, and every correction
+// worth having was two words or fewer.
+const MAX_SUGGEST_TERMS = 3;
+
+function terms(text) {
+    return text.split(/\s+/).filter(function (t) { return t !== ''; });
+}
+
 // The corrected query to offer the reader, or '' when the suggester has
-// nothing better than what they typed. Shown by the widget, never applied, so
-// a wrong correction costs the reader nothing and a correctly spelled query
-// ranks as it did.
+// nothing worth offering. Shown by the widget, never applied, so a wrong
+// correction costs the reader nothing and a correctly spelled query ranks as
+// it did.
 //
 // A suggester ignores the query's filters, so its vocabulary spans every index
 // on the route: a Documentation search can be offered a handbook word. All
 // three are public and the reader has to accept, so this is accepted rather
 // than filtered.
+//
+// Two rules keep it to corrections a reader would recognise as their own
+// typo. The query has to be short, and the correction may differ in one word.
+// A suggester asked for a whole phrase will rewrite several rare-but-correct
+// words at once, which reads as nonsense rather than as a spelling fix.
 function correction(raw, queryText) {
     const entries = raw && raw.suggest && raw.suggest.correction;
     if (!Array.isArray(entries)) {
         return '';
     }
     const typed = String(queryText || '').toLowerCase();
+    const typedTerms = terms(typed);
+    if (typedTerms.length === 0 || typedTerms.length > MAX_SUGGEST_TERMS) {
+        return '';
+    }
     for (let i = 0; i < entries.length; i++) {
         const options = entries[i] && entries[i].options;
         if (!Array.isArray(options) || options.length === 0) {
             continue;
         }
         const text = options[0] && options[0].text;
-        if (typeof text === 'string' && text !== '' && text.toLowerCase() !== typed) {
+        if (typeof text !== 'string' || text === '') {
+            continue;
+        }
+        const offered = terms(text.toLowerCase());
+        if (offered.length !== typedTerms.length) {
+            continue;
+        }
+        let changed = 0;
+        for (let j = 0; j < offered.length; j++) {
+            if (offered[j] !== typedTerms[j]) {
+                changed += 1;
+            }
+        }
+        if (changed === 1) {
             return text;
         }
     }
