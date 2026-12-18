@@ -215,15 +215,15 @@ class Gateway(unittest.TestCase):
         self.assertEqual(ok("q=au")["hits"]["total"]["value"], 0)
 
     def test_a_misspelled_query_is_answered_with_a_suggestion(self):
-        # Matching cannot recover from a typo. "autoscalor" is not a term in
-        # the index and is not a prefix of one either, so neither the english
-        # analyzer nor the 'prefix' subfields reach the page. The phrase
-        # suggester over text.trigram is the only thing that can.
-        result = ok("q=autoscalor")
-        self.assertEqual(result["hits"]["total"]["value"], 0)
+        # The suggester is a language model, so a correction only comes back
+        # if it outscores what the reader typed. That needs a term the corpus
+        # repeats, and "node pools" is this fixture's: four of the six
+        # documents on the route carry it. "autoscaler" is in one, which is
+        # not enough mass to beat the typed phrase, so the suggester declines.
+        result = ok("q=" + urllib.parse.quote("node poolz"))
         suggestion = result.get("suggestion")
         self.assertIsInstance(suggestion, str)
-        self.assertIn("autoscaler", suggestion)
+        self.assertIn("pools", suggestion)
 
     def test_a_correctly_spelled_query_is_not_corrected(self):
         # The reader gets no "did you mean" for a query that already works,
