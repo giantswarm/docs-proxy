@@ -214,6 +214,32 @@ class Gateway(unittest.TestCase):
         self.assertIn("Cluster autoscaler", titles)
         self.assertEqual(ok("q=au")["hits"]["total"]["value"], 0)
 
+    def test_a_misspelled_query_is_answered_with_a_suggestion(self):
+        # Matching cannot recover from a typo. "autoscalor" is not a term in
+        # the index and is not a prefix of one either, so neither the english
+        # analyzer nor the 'prefix' subfields reach the page. The phrase
+        # suggester over text.trigram is the only thing that can.
+        result = ok("q=autoscalor")
+        self.assertEqual(result["hits"]["total"]["value"], 0)
+        suggestion = result.get("suggestion")
+        self.assertIsInstance(suggestion, str)
+        self.assertIn("autoscaler", suggestion)
+
+    def test_a_correctly_spelled_query_is_not_corrected(self):
+        # The reader gets no "did you mean" for a query that already works,
+        # and the suggester does not touch the results either way.
+        result = ok("q=autoscaler")
+        self.assertGreater(result["hits"]["total"]["value"], 0)
+        self.assertNotIn("suggestion", result)
+
+    def test_a_suggestion_never_carries_the_confidential_index(self):
+        # A suggester is not narrowed by the query's filters, so its
+        # vocabulary is whatever the route targets. That route must never
+        # include intranet, so a near miss of the canary cannot come back as
+        # a correction.
+        result = ok("q=" + SECRET[:-1] + "x")
+        self.assertNotIn(SECRET, json.dumps(result))
+
     def test_front_matter_fields_are_searched(self):
         # "firewall" is only in user_questions and "proxy" only in the
         # description. "allowing" matches "allow" only through the english
