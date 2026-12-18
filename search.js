@@ -9,9 +9,8 @@
 // GET /searchapi/?q=<text>[&type=<type>][&breadcrumb=<segment>...]
 //                [&from=<n>][&size=<n>][&match=any|all]
 //
-// The answer carries the hits, and a "suggestion" string when the reader
-// looks to have misspelled something. See correction() for what it is and
-// what it deliberately is not.
+// The answer carries the hits, and a "suggestion" string when the suggester
+// has a better spelling than the one typed. See correction().
 
 const MAX_QUERY_LENGTH = 200;
 const MAX_BREADCRUMBS = 5;
@@ -225,22 +224,15 @@ function buildQuery(p) {
                 title: { type: 'unified', number_of_fragments: 1 },
             },
         },
-        // What to offer a reader who misspelled a word. Matching alone
-        // cannot help them: a misspelled term matches nothing, and
-        // minimum_should_match only rescues a query that still has a
-        // correctly spelled term left to carry it. "app migratoin" has
-        // none, so it finds the 891 pages that mention "app" and not the
-        // one it was after.
+        // What to offer a reader who misspelled a word, since matching
+        // cannot: "app migratoin" keeps no correctly spelled term for
+        // minimum_should_match to carry, so it finds the pages that mention
+        // "app" rather than the one it was after. The reverse generator
+        // catches an error in a word's first letters; the forward one cannot.
         //
-        // text.trigram and text.reverse are shingle subfields the indexer
-        // has always configured for exactly this and nothing ever queried.
-        // The reverse generator is what catches an error in the first few
-        // letters of a word, which the forward one cannot.
-        //
-        // This rides on the search request rather than taking one of its
-        // own, so a misspelling costs no extra round trip. The price is
-        // that a suggester which errors takes the search down with it, so
-        // every index this route targets has to carry both subfields.
+        // Riding on the search request costs no extra round trip, but a
+        // suggester that errors takes the search down with it, so every index
+        // this route targets must carry both subfields.
         suggest: {
             text: p.text,
             correction: {
@@ -268,16 +260,14 @@ function stringOrEmpty(v) {
 }
 
 // The corrected query to offer the reader, or '' when the suggester has
-// nothing better than what they typed. Returned for the widget to show, not
-// applied: a wrong correction then costs a reader nothing, and the ranking
-// of a correctly spelled query is left alone.
+// nothing better than what they typed. Shown by the widget, never applied, so
+// a wrong correction costs the reader nothing and a correctly spelled query
+// ranks as it did.
 //
-// The suggester draws its vocabulary from every index this route targets,
-// because a suggester is not narrowed by the query's filters the way the
-// search is. So a reader filtering to Documentation can be offered a word
-// that only occurs in a handbook or blog page. All three are public, and a
-// suggestion the reader has to accept is not a disclosure, so this is
-// accepted rather than filtered.
+// A suggester ignores the query's filters, so its vocabulary spans every index
+// on the route: a Documentation search can be offered a handbook word. All
+// three are public and the reader has to accept, so this is accepted rather
+// than filtered.
 function correction(raw, queryText) {
     const entries = raw && raw.suggest && raw.suggest.correction;
     if (!Array.isArray(entries)) {
