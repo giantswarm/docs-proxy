@@ -8,6 +8,9 @@
 //
 // GET /searchapi/?q=<text>[&type=<type>][&breadcrumb=<segment>...]
 //                [&from=<n>][&size=<n>][&match=any|all]
+//
+// The answer carries the hits, and a "suggestion" string when the suggester
+// has a better spelling than the one typed. See correction().
 
 const MAX_QUERY_LENGTH = 200;
 const MAX_BREADCRUMBS = 5;
@@ -221,6 +224,34 @@ function buildQuery(p) {
                 title: { type: 'unified', number_of_fragments: 1 },
             },
         },
+        // What to offer a reader who misspelled a word, since matching
+        // cannot: "app migratoin" keeps no correctly spelled term for
+        // minimum_should_match to carry, so it finds the pages that mention
+        // "app" rather than the one it was after. The reverse generator
+        // catches an error in a word's first letters; the forward one cannot.
+        //
+        // Riding on the search request costs no extra round trip, but a
+        // suggester that errors takes the search down with it, so every index
+        // this route targets must carry both subfields.
+        suggest: {
+            text: p.text,
+            correction: {
+                phrase: {
+                    field: 'text.trigram',
+                    size: 1,
+                    gram_size: 3,
+                    direct_generator: [
+                        { field: 'text.trigram', suggest_mode: 'always' },
+                        {
+                            field: 'text.reverse',
+                            suggest_mode: 'always',
+                            pre_filter: 'reverse',
+                            post_filter: 'reverse',
+                        },
+                    ],
+                },
+            },
+        },
     };
 }
 
@@ -228,8 +259,36 @@ function stringOrEmpty(v) {
     return typeof v === 'string' ? v : '';
 }
 
+// The corrected query to offer the reader, or '' when the suggester has
+// nothing better than what they typed. Shown by the widget, never applied, so
+// a wrong correction costs the reader nothing and a correctly spelled query
+// ranks as it did.
+//
+// A suggester ignores the query's filters, so its vocabulary spans every index
+// on the route: a Documentation search can be offered a handbook word. All
+// three are public and the reader has to accept, so this is accepted rather
+// than filtered.
+function correction(raw, queryText) {
+    const entries = raw && raw.suggest && raw.suggest.correction;
+    if (!Array.isArray(entries)) {
+        return '';
+    }
+    const typed = String(queryText || '').toLowerCase();
+    for (let i = 0; i < entries.length; i++) {
+        const options = entries[i] && entries[i].options;
+        if (!Array.isArray(options) || options.length === 0) {
+            continue;
+        }
+        const text = options[0] && options[0].text;
+        if (typeof text === 'string' && text !== '' && text.toLowerCase() !== typed) {
+            return text;
+        }
+    }
+    return '';
+}
+
 // Copies only the fields search results need out of the OpenSearch response.
-function shape(raw) {
+function shape(raw, queryText) {
     const hits = (raw && raw.hits) || {};
     const total = hits.total && typeof hits.total === 'object' ? hits.total.value : hits.total;
     const out = [];
@@ -254,7 +313,14 @@ function shape(raw) {
         });
         out.push(hit);
     }
-    return { hits: { total: { value: typeof total === 'number' ? total : 0 }, hits: out } };
+    const result = { hits: { total: { value: typeof total === 'number' ? total : 0 }, hits: out } };
+    // Copied out explicitly as a string, the same way the result fields are.
+    // Nothing from the raw response reaches the client unfiltered.
+    const suggestion = correction(raw, queryText);
+    if (suggestion) {
+        result.suggestion = suggestion;
+    }
+    return result;
 }
 
 async function handle(r) {
@@ -288,7 +354,7 @@ async function handle(r) {
 
     let body;
     try {
-        body = JSON.stringify(shape(raw));
+        body = JSON.stringify(shape(raw, parsed.params.text));
     } catch (e) {
         r.warn('unexpected search upstream response: ' + e);
         return fail(r, 502, 'search is unavailable');

@@ -214,6 +214,33 @@ class Gateway(unittest.TestCase):
         self.assertIn("Cluster autoscaler", titles)
         self.assertEqual(ok("q=au")["hits"]["total"]["value"], 0)
 
+    def test_a_misspelled_query_is_answered_with_a_suggestion(self):
+        # "poolz" matches nothing: not a term, and not one of the edge n-grams
+        # of "pools" the 'prefix' subfields hold. Only the suggester can reach
+        # the page. Its correction has to be a word the corpus repeats, since
+        # a suggestion is returned only when it outscores what was typed:
+        # "pools" is in four of the six documents on the route, "autoscaler"
+        # in one.
+        result = ok("q=poolz")
+        self.assertEqual(result["hits"]["total"]["value"], 0)
+        suggestion = result.get("suggestion")
+        self.assertIsInstance(suggestion, str)
+        self.assertIn("pools", suggestion)
+
+    def test_a_correctly_spelled_query_is_not_corrected(self):
+        # The reader gets no "did you mean" for a query that already works,
+        # and the suggester does not touch the results either way.
+        result = ok("q=autoscaler")
+        self.assertGreater(result["hits"]["total"]["value"], 0)
+        self.assertNotIn("suggestion", result)
+
+    def test_a_suggestion_never_carries_the_confidential_index(self):
+        # The suggester draws vocabulary from the whole route, which is why
+        # the route must not include intranet. A term only that index holds
+        # must not come back as a correction.
+        result = ok("q=" + SECRET[:-1] + "x")
+        self.assertNotIn(SECRET, json.dumps(result))
+
     def test_front_matter_fields_are_searched(self):
         # "firewall" is only in user_questions and "proxy" only in the
         # description. "allowing" matches "allow" only through the english
